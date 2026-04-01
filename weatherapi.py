@@ -1,30 +1,34 @@
-import streamlit as st    
-import requests               
-from datetime import datetime 
+ import streamlit as st
+import requests
+import pandas as pd
+from datetime import datetime
 
-st.set_page_config(page_title="Weather App", page_icon="🌞")
+st.set_page_config(page_title="Weather Dashboard",
+                   page_icon="🌤", layout="wide")
 
+# ── WMO weather code lookup ────────────────────────────────────────────────────
 WMO_CODES = {
-    0: "Clear sky", 1: "Mainly clear", 2: "Partly cloud", 3: "Overcast",
-    45: "Fog", 48: "Depositing rime fog", 51: "Light drizzle", 
-    53: "Moderate drizzle", 55: "Dense drizzle", 56: "Light freezing drizzle",
-    57: "Dense freezing drizzle", 61: "Slight rain", 63: "Moderate rain",
-    65: "Heavy rain", 66: "Light freezing rain", 67: "Heavy freezing rain",
-    71: "Slight snow fall", 73: "Moderate snow fall", 75: "Heavy snow fall",
-    77: "snow grains", 80: "Slight rain showers", 81: "Moderate rain showers",
-    82: "Violent rain showers", 85: "Slight snow showers", 86: "Heavy snow showers",
-    95: "Thunderstorm", 96: "Thunderstorm with slight hail", 99: "Thunderstorm with heavy hail"
+    0: ("Clear Sky", "☀️"),
+    1: ("Mainly Clear", "🌤"), 2: ("Partly Cloudy", "⛅"), 3: ("Overcast", "☁️"),
+    45: ("Fog", "🌫"), 48: ("Icy Fog", "🌫"),
+    51: ("Light Drizzle", "🌦"), 53: ("Drizzle", "🌦"), 55: ("Heavy Drizzle", "🌧"),
+    61: ("Light Rain", "🌧"), 63: ("Rain", "🌧"), 65: ("Heavy Rain", "🌧"),
+    71: ("Light Snow", "🌨"), 73: ("Snow", "🌨"), 75: ("Heavy Snow", "❄️"),
+    80: ("Rain Showers", "🌦"), 81: ("Heavy Showers", "🌧"), 82: ("Violent Showers", "⛈"),
+    95: ("Thunderstorm", "⛈"), 96: ("Hail Storm", "⛈"), 99: ("Hail Storm", "⛈"),
 }
 
-def get_wmo(code):
-    # FIX: Use .get() method for dictionaries, not ()
-    return WMO_CODES.get(code, "Unknown weather condition")
 
-def get_wind_direction(degree):
-    directions = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
-    # FIX: Ensure index is handled correctly
-    idx = int((degree / 45) % 8)
-    return directions[idx]
+def get_wmo(code):
+    return WMO_CODES.get(code, ("Unknown", "🌡"))
+
+
+def wind_dir_label(deg):
+    dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+    return dirs[round(deg / 45) % 8]
+
+# ── API calls ──────────────────────────────────────────────────────────────────
+
 
 def geocode(city):
     r = requests.get(
@@ -33,83 +37,123 @@ def geocode(city):
         timeout=8,
     )
     r.raise_for_status()
-    # FIX: The key in Open-Meteo response is "results" (plural)
     return r.json().get("results", [])
+
 
 def fetch_weather(lat, lon):
     r = requests.get(
         "https://api.open-meteo.com/v1/forecast",
         params={
-            "latitude": lat, 
-            "longitude": lon, # FIX: Typo "longitute" -> "longitude"
-            "current": "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,precipitation,weathercode,uv_index",
+            "latitude": lat, "longitude": lon,
+            "current": "temperature_2m,apparent_temperature,relative_humidity_2m,"
+                       "wind_speed_10m,wind_direction_10m,precipitation,weathercode,uv_index",
             "hourly": "temperature_2m,precipitation_probability",
-            "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum",
-            "timezone": "auto"
-        }, 
-        timeout=8
+            "daily": "weathercode,temperature_2m_max,temperature_2m_min,precipitation_sum",
+            "timezone": "auto", "forecast_days": 7,
+        },
+        timeout=10,
     )
     r.raise_for_status()
     return r.json()
 
-st.header("Weather App Dashboard")
-st.caption("Get the current weather and 7-day forecast for any city in the world.")
 
-city_input = st.text_input("Enter a city name", placeholder="e.g. London, Paris, New York")
-unit = st.radio("Select temperature unit", ("Celsius", "Fahrenheit"), horizontal=True)
+# ── UI ─────────────────────────────────────────────────────────────────────────
+st.title("🌤 Weather Dashboard")
+st.caption("Powered by Open-Meteo • Free API • No key required")
+
+city_input = st.text_input(
+    "🔍 Search city", placeholder="e.g. Hyderabad, Tokyo, New York")
+unit = st.radio("Temperature unit", ["°C", "°F"], horizontal=True)
 
 if not city_input:
-    st.info("Please enter a city name to get the weather information.")
+    st.info("Enter a city name above to get started.")
     st.stop()
 
-with st.spinner("Fetching location data..."):
+with st.spinner("Finding location..."):
     try:
-        locations = geocode(city_input)
+        results = geocode(city_input)
     except Exception as e:
-        st.error(f"Geocode Failed: {e}")
+        st.error(f"Geocoding failed: {e}")
         st.stop()
 
-if not locations:
-    st.warning("No locations found. Please check the city name and try again.")
+if not results:
+    st.warning("No locations found. Try a different city name.")
     st.stop()
 
-options = [f"{r['name']}, {r.get('admin1','')}, {r['country']}" for r in locations]
-chosen_idx = st.selectbox("Select the correct location", range(len(options)), format_func=lambda x: options[x])
-loc = locations[chosen_idx]
+options = [
+    f"{r['name']}, {r.get('admin1', '')}, {r['country']}" for r in results]
+chosen_idx = st.selectbox("Select location", range(
+    len(options)), format_func=lambda i: options[i])
+loc = results[chosen_idx]
 
-with st.spinner("Fetching weather data..."):
+with st.spinner("Fetching weather..."):
     try:
         data = fetch_weather(loc["latitude"], loc["longitude"])
     except Exception as e:
-        st.error(f"Weather Fetch Failed: {e}")
+        st.error(f"Weather fetch failed: {e}")
         st.stop()
 
 cur = data["current"]
+daily = data["daily"]
+hourly = data["hourly"]
 
-# Helper for temperature conversion
+
 def fmt(c):
-    # FIX: Fixed typo "Fanrenheit"
-    if unit == "Fahrenheit":
-        return round((c * 9/5) + 32, 1)
-    return round(c, 1)
+    return round(c * 9/5 + 32, 1) if unit == "°F" else c
 
-# --- Display Weather ---
+
+# ── Current conditions ─────────────────────────────────────────────────────────
 st.divider()
-desc = get_wmo(cur["weathercode"])
-st.subheader(f"Current Weather in {loc['name']}")
+desc, icon = get_wmo(cur["weathercode"])
+st.subheader(f"{icon} Current Conditions — {options[chosen_idx]}")
+st.metric("Temperature", f"{fmt(cur['temperature_2m'])} {unit}",
+          f"Feels like {fmt(cur['apparent_temperature'])} {unit}")
 
-# FIX: You cannot put function calls inside an f-string quote like that.
-# Use variables or call the function clearly.
-temp = fmt(cur['temperature_2m'])
-feels_like = fmt(cur['apparent_temperature'])
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("💧 Humidity",      f"{cur['relative_humidity_2m']} %")
+c2.metric("💨 Wind",
+          f"{cur['wind_speed_10m']} km/h {wind_dir_label(cur['wind_direction_10m'])}")
+c3.metric("🌧 Precipitation", f"{cur['precipitation']} mm")
+c4.metric("☀️ UV Index",      f"{cur['uv_index']}")
+st.caption(f"Condition: {icon} {desc}")
 
-st.metric("Temperature", f"{temp}° {unit}", f"Feels like {feels_like}° {unit}")
+# ── 7-day forecast ─────────────────────────────────────────────────────────────
+st.divider()
+st.subheader("📅 7-Day Forecast")
 
-col1, col2, col3, col4 = st.columns(4)
-col1.metric("☁️ Humidity", f"{cur['relative_humidity_2m']}%")
-# FIX: Fixed key 'wind_speed_10' to 'wind_speed_10m'
-col2.metric("🌬️ Wind", f"{cur['wind_speed_10m']} km/h", get_wind_direction(cur['wind_direction_10m']))
-col3.metric("💧 Precip.", f"{cur['precipitation']} mm")
-col4.metric("☀️ UV Index", f"{cur['uv_index']}")
+cols = st.columns(7)
+for i, col in enumerate(cols):
+    day = datetime.strptime(daily["time"][i], "%Y-%m-%d")
+    label = "Today" if i == 0 else day.strftime("%a %d")
+    d_icon = get_wmo(daily["weathercode"][i])[1]
+    hi = fmt(daily["temperature_2m_max"][i])
+    lo = fmt(daily["temperature_2m_min"][i])
+    rain = daily["precipitation_sum"][i]
+    with col:
+        st.markdown(f"**{label}**")
+        st.write(d_icon)
+        st.write(f"↑ {hi}{unit}")
+        st.write(f"↓ {lo}{unit}")
+        st.caption(f"🌧 {rain} mm")
 
-st.info(f"**Current Condition:** {desc}")
+# ── Hourly charts ──────────────────────────────────────────────────────────────
+st.divider()
+st.subheader("⏱ 24-Hour Forecast")
+
+hours = [datetime.strptime(h, "%Y-%m-%dT%H:%M").strftime("%H:%M")
+         for h in hourly["time"][:24]]
+temps = [fmt(t) for t in hourly["temperature_2m"][:24]]
+rain_prob = hourly["precipitation_probability"][:24]
+
+df = pd.DataFrame({
+    f"Temperature ({unit})": temps,
+    "Rain Probability (%)": rain_prob,
+}, index=hours)
+
+tab1, tab2 = st.tabs([f"🌡 Temperature ({unit})", "🌧 Rain Probability (%)"])
+with tab1:
+    st.line_chart(df[[f"Temperature ({unit})"]])
+with tab2:
+    st.bar_chart(df[["Rain Probability (%)"]])
+
+st.caption("Data: [Open-Meteo](https://open-meteo.com/)")
